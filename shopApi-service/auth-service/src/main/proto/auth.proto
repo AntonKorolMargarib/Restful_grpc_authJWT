@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+option java_multiple_files = true;
+option java_package = "com.margarib.authservice.grpc";
+option java_outer_classname = "AuthProto";
+
+package auth;
+
+service AuthService {
+  rpc RegisterUser (RegisterUserRequest) returns (AuthResponse);
+  rpc LoginUser (LoginUserRequest) returns (AuthResponse);
+  rpc ChangePassword (ChangePasswordRequest) returns (SimpleResponse);
+  rpc ResetPassword (ResetPasswordRequest) returns (SimpleResponse);
+  rpc ValidateToken (ValidateTokenRequest) returns (ValidateTokenResponse);
+}
+
+message RegisterUserRequest {
+  string email = 1;
+  string first_name = 2;
+  string last_name = 3;
+  string phone_number = 4;
+  string password = 5;
+}
+
+message LoginUserRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message ChangePasswordRequest {
+  string email = 1;
+  string old_password = 2;
+  string new_password = 3;
+}
+
+message ResetPasswordRequest {
+  string email = 1;
+}
+
+message ValidateTokenRequest {
+  string token = 1;
+}
+
+message AuthResponse {
+  string token = 1;
+}
+
+message SimpleResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ValidateTokenResponse {
+  bool is_valid = 1;
+  string email = 2;
+}

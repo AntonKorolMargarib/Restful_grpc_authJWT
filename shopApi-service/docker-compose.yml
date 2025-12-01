@@ -1,0 +1,150 @@
+# /docker-compose.yml
+
+version: "3.9"
+
+services:
+  # --- БАЗЫ ДАННЫХ ---
+  shop_db:
+    image: postgres:15
+    container_name: shop_db
+    environment:
+      POSTGRES_USER: ${SHOP_DB_USER}
+      POSTGRES_PASSWORD: ${SHOP_DB_PASSWORD}
+      POSTGRES_DB: ${SHOP_DB_NAME}
+    volumes:
+      - shop_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SHOP_DB_USER} -d ${SHOP_DB_NAME}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  auth_db:
+    image: postgres:15
+    container_name: auth_db
+    environment:
+      POSTGRES_USER: ${AUTH_DB_USER}
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD}
+      POSTGRES_DB: ${AUTH_DB_NAME}
+    volumes:
+      - auth_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AUTH_DB_USER} -d ${AUTH_DB_NAME}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # --- СЕРВИС АВТОРИЗАЦИИ ---
+  auth-service:
+    build: ./auth-service
+    restart: always
+    container_name: auth_service
+    # Мы не пробрасываем порты наружу, так как с ним общается только shop-api
+    # Если нужно для отладки, можно добавить: ports: ["${AUTH_SERVICE_GRPC_PORT}:${AUTH_SERVICE_GRPC_PORT}"]
+    environment:
+      SERVER_PORT: ${AUTH_SERVICE_HTTP_PORT}
+      GRPC_SERVER_PORT: ${AUTH_SERVICE_GRPC_PORT}
+      DB_HOST: auth_db
+      DB_PORT: 5432
+      DB_NAME: ${AUTH_DB_NAME}
+      DB_USER: ${AUTH_DB_USER}
+      DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRATION: ${JWT_EXPIRATION_MS}
+    depends_on:
+      auth_db:
+        condition: service_healthy
+
+  # --- ОСНОВНОЙ СЕРВИС МАГАЗИНА И ЕГО РЕПЛИКИ ---
+  shop-api:
+    build: ./shop-api
+    restart: always
+    container_name: shop_api
+    # Порты не пробрасываются наружу, т.к. Nginx - единственная точка входа
+    environment:
+      SERVER_PORT: 8080 # Внутренний порт контейнера
+      DB_HOST: shop_db
+      DB_PORT: 5432
+      DB_NAME: ${SHOP_DB_NAME}
+      DB_USER: ${SHOP_DB_USER}
+      DB_PASSWORD: ${SHOP_DB_PASSWORD}
+      GRPC_AUTH_SERVICE_ADDRESS: 'static://auth-service:${AUTH_SERVICE_GRPC_PORT}' # <-- Ключевое изменение!
+    depends_on:
+      shop_db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/actuator/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  shop-api-ro1:
+    build: ./shop-api
+    restart: always
+    container_name: shop_api_ro1
+    environment:
+      SERVER_PORT: 8080 # Внутренний порт тот же
+      DB_HOST: shop_db
+      DB_PORT: 5432
+      DB_NAME: ${SHOP_DB_NAME}
+      DB_USER: ${SHOP_DB_USER}
+      DB_PASSWORD: ${SHOP_DB_PASSWORD}
+      GRPC_AUTH_SERVICE_ADDRESS: 'static://auth-service:${AUTH_SERVICE_GRPC_PORT}'
+    depends_on:
+      - shop-api # Зависит от основного сервиса, чтобы не стартовать раньше него
+
+  shop-api-ro2:
+    build: ./shop-api
+    restart: always
+    container_name: shop_api_ro2
+    environment:
+      SERVER_PORT: 8080 # Внутренний порт тот же
+      DB_HOST: shop_db
+      DB_PORT: 5432
+      DB_NAME: ${SHOP_DB_NAME}
+      DB_USER: ${SHOP_DB_USER}
+      DB_PASSWORD: ${SHOP_DB_PASSWORD}
+      GRPC_AUTH_SERVICE_ADDRESS: 'static://auth-service:${AUTH_SERVICE_GRPC_PORT}'
+    depends_on:
+      - shop-api
+
+  # --- NGINX REVERSE PROXY / LOAD BALANCER ---
+  nginx:
+    image: nginx:latest
+    container_name: nginx
+    ports:
+      - "${NGINX_HTTP_PORT}:80"
+      - "${NGINX_HTTPS_PORT}:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf
+      # - ./static:/var/www/html # Раскомментируйте, если есть статика
+      # - ./ssl:/etc/nginx/ssl # Раскомментируйте для HTTPS
+    depends_on:
+      shop-api:
+        condition: service_healthy # Nginx стартует только когда основной сервис готов
+      shop-api-ro1:
+        condition: service_started
+      shop-api-ro2:
+        condition: service_started
+
+  # --- УТИЛИТЫ ---
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin
+    ports:
+      - "${PGADMIN_PORT}:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    depends_on:
+      - shop_db
+      - auth_db # Теперь pgadmin зависит от обеих баз
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+volumes:
+  shop_db_data:
+  auth_db_data:
+  pgadmin_data:
